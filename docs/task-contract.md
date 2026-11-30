@@ -21,7 +21,8 @@ Also:
   install only it). The builds use Flutter's default output paths
   (`build/app/outputs/flutter-apk/app-<abi>-release.apk`,
   `build/app/outputs/bundle/release/app-release.aab`, `build/web`), and the
-  web build keeps `<base href="/">`, which Pages points at the site's paths.
+  web build keeps `<base href="/">`, which the web hosting points at the
+  site's paths.
   The release workflow's Android and web jobs install only the `build-tools`
   mise tools (default `flutter,java`; CI installs all of them), so
   `build:apk`, `build:appbundle` and `build:web` must work with only those.
@@ -29,6 +30,11 @@ Also:
   `android-keystore-path` and sets `KEY_ALIAS`, `KEY_PASSWORD` and
   `STORE_PASSWORD`. The app's Gradle release signing reads them; without them
   (CI, local builds) it should fall back to the debug key.
+- **Build secrets:** the release workflow runs `build:apk`, `build:appbundle`
+  and `build:web` with the variables of the caller's `BUILD_ENV` secret
+  ([releases](releases.md#build-secrets)). CI, local builds and the iOS
+  archive do not get them, so the tasks must also build without them, e.g.
+  `--dart-define=API_URL="${API_URL:-}"`.
 - **iOS:** an Xcode project with the `Runner` scheme, workspace and app, as
   `flutter create` makes it. The release archive is signed ad hoc with
   `APPLE_TEAM_ID` and exported with Apple's cloud signing. If
@@ -42,4 +48,4 @@ Also:
   <!-- /beta-badge -->
   ```
 
-  so `build:web --channel prod` and the Pages site root can remove it.
+  so `build:web --channel prod` and the web hosting's site root can remove it.

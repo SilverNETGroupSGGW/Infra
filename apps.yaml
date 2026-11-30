@@ -8,6 +8,8 @@ plan_wzim: # Plan WZIM
   app_store:
     bundle: com.silver.silvertimetable
     apple_id: 1384573148
+  firebase:
+    project: silvertimetable-bea41
 dni_sggw: # Dni SGGW
   repo: sggw_days
   repository_id: 1132232110

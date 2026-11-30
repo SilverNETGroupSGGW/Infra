@@ -1,7 +1,8 @@
 name: Flutter release
 
 # Reusable: builds a release of a Flutter app and publishes it to the stores
-# and Pages; a pre-release goes to open testing, a release to production.
+# and its web hosting (GitHub Pages or Firebase Hosting); a pre-release goes to
+# open testing, a release to production.
 # Infra's app-store.yml signs, uploads and submits the iOS build.
 
 on:
@@ -33,9 +34,9 @@ on:
         description: Language of the Google Play release notes; one of the store listing's languages.
         type: string
         default: en-US
-      pages:
-        description: Deploy the web builds to GitHub Pages once Pages is enabled for the repository.
-        type: boolean
+      web-hosting:
+        description: "Where the web builds go: `pages` (GitHub Pages; free plan: public repositories only) or `firebase` (Firebase Hosting, the project in apps.yaml; works for private repositories); empty (the default) for none."
+        type: string
       environment:
         description: Environment of the jobs that use signing or store credentials; empty for none.
         type: string
@@ -63,6 +64,9 @@ on:
       ANDROID_KEY_PASSWORD:
         required: false
       ANDROID_STORE_PASSWORD:
+        required: false
+      BUILD_ENV:
+        description: "Extra environment variables of the Android and web build tasks: `NAME=value` lines, one per value. Masked in the log."
         required: false
 
 permissions: {}
@@ -248,7 +252,7 @@ jobs:
       # Fail before any build when the signing is half set up. Secrets kept in
       # an environment only reach the jobs that name it; those jobs check them.
       - if: ${{ steps.version.outputs.mode != 'skip' }}
-        name: Check the signing settings and the iOS runner
+        name: Check the settings
         env:
           BUILD: ${{ steps.version.outputs.mode == 'build' }}
           ANDROID_SIGNING: >-
@@ -257,9 +261,17 @@ jobs:
             && secrets.ANDROID_STORE_PASSWORD != '' }}
           MACOS_RUNNER: ${{ inputs.macos-runner }}
           XCODE_VERSION: ${{ inputs.xcode-version }}
+          BUILD_ENV_SET: ${{ secrets.BUILD_ENV != '' }}
+          BUNDLE_ID: ${{ steps.app.outputs.bundle-id }}
+          WEB_HOSTING: ${{ inputs.web-hosting }}
+          HAS_PAGES: ${{ github.event.repository.has_pages }}
+          FIREBASE_PROJECT: ${{ steps.app.outputs.firebase-project }}
         run: |
           status=0
           fail() { echo "::error::$1"; status=1; }
+          if [ "$BUILD" = true ] && [ "$BUILD_ENV_SET" = true ] && [ -n "$BUNDLE_ID" ]; then
+            echo "::warning::The iOS archive does not get BUILD_ENV; its build has none of those variables."
+          fi
           if [ "$BUILD" = true ] && [ "$ANDROID_SIGNING" != true ]; then
             fail "Pass the ANDROID_KEYSTORE_BASE64, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD and ANDROID_STORE_PASSWORD secrets to sign the Android builds."
           fi
@@ -270,6 +282,20 @@ jobs:
           if [[ ! $XCODE_VERSION =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
             fail "xcode-version is a version such as 26.6, not '$XCODE_VERSION'."
           fi
+          case "$WEB_HOSTING" in
+            "") ;;
+            pages)
+              if [ "$HAS_PAGES" != true ]; then
+                echo "::warning::web-hosting is pages, but Pages is not enabled for $GITHUB_REPOSITORY: the web builds are not deployed."
+              fi
+              ;;
+            firebase)
+              if [ -z "$FIREBASE_PROJECT" ]; then
+                fail "web-hosting is firebase, but the app's apps.yaml entry has no firebase section at the Infra commit this run pins."
+              fi
+              ;;
+            *) fail "web-hosting is pages, firebase or empty, not '$WEB_HOSTING'." ;;
+          esac
           exit "$status"
 
   android:
@@ -287,6 +313,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # build_env.py, at the workflow version the caller pinned.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .infra
+          persist-credentials: false
+          sparse-checkout: scripts/build_env.py
+          sparse-checkout-cone-mode: false
       - uses: jdx/mise-action@7a4e45a543138629540c9a1616d08632b893e492 # v5.0.1
         with:
           version: ${{ inputs.mise-version }}
@@ -313,13 +348,14 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          BUILD_ENV: ${{ secrets.BUILD_ENV }}
         run: |
           # Without them the app's build would fall back to the debug key.
           : "${KEY_ALIAS:?Pass the ANDROID_KEY_ALIAS secret}"
           : "${KEY_PASSWORD:?Pass the ANDROID_KEY_PASSWORD secret}"
           : "${STORE_PASSWORD:?Pass the ANDROID_STORE_PASSWORD secret}"
-          mise run build:apk
-          mise run build:appbundle
+          python3 .infra/scripts/build_env.py mise run build:apk
+          python3 .infra/scripts/build_env.py mise run build:appbundle
       - name: Name the builds
         env:
           APP_DIR: ${{ inputs.app-dir }}
@@ -354,6 +390,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # build_env.py, at the workflow version the caller pinned.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .infra
+          persist-credentials: false
+          sparse-checkout: scripts/build_env.py
+          sparse-checkout-cone-mode: false
       - uses: jdx/mise-action@7a4e45a543138629540c9a1616d08632b893e492 # v5.0.1
         with:
           version: ${{ inputs.mise-version }}
@@ -368,7 +413,8 @@ jobs:
       - name: Build
         env:
           CHANNEL: ${{ needs.plan.outputs.channel }}
-        run: mise run build:web --channel "$CHANNEL"
+          BUILD_ENV: ${{ secrets.BUILD_ENV }}
+        run: python3 .infra/scripts/build_env.py mise run build:web --channel "$CHANNEL"
       - name: Zip the build
         env:
           APP_DIR: ${{ inputs.app-dir }}
@@ -741,15 +787,17 @@ jobs:
             sleep 60
           done
 
-  pages:
-    name: GitHub Pages
+  web-hosting:
+    name: Web hosting
     needs: [plan, publish, promote, rename]
     if: >-
-      ${{ !cancelled() && inputs.pages && github.event.repository.has_pages
-      && needs.plan.outputs.manual != 'true'
+      ${{ !cancelled() && needs.plan.outputs.manual != 'true'
+      && (inputs.web-hosting == 'firebase' || (inputs.web-hosting == 'pages' && github.event.repository.has_pages))
       && (needs.publish.result == 'success' || needs.promote.result == 'success') }}
     permissions:
-      contents: read # read the releases and their web builds
+      contents: read # read the releases, their web builds and apps.yaml
       pages: write # publish the site
-      id-token: write # authenticate the Pages deployment (OIDC)
-    uses: $/.github/workflows/flutter-pages.yml
+      id-token: write # the Pages deployment and the Firebase sign-in (OIDC)
+    uses: $/.github/workflows/flutter-web-hosting.yml
+    with:
+      hosting: ${{ inputs.web-hosting }}

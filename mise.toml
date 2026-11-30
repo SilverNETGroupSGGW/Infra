@@ -47,5 +47,5 @@ depends = [
 ]
 
 [tasks.test]
-description = "Test the store scripts against local mocks of the store APIs"
+description = "Test the scripts; the store clients run against local mocks of the store APIs"
 run = "python3 -m unittest discover -s tests -t . -v"

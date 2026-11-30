@@ -93,10 +93,11 @@
   ],
   "customManagers": [
     {
-      "description": "Versions annotated with '# renovate: datasource=... depName=...' in Terraform files",
+      "description": "Versions annotated with '# renovate: datasource=... depName=...' in Terraform files and workflows",
       "customType": "regex",
       "managerFilePatterns": [
-        "/\\.tf$/"
+        "/\\.tf$/",
+        "/^\\.github/workflows/[^/]+\\.ya?ml$/"
       ],
       "matchStrings": [
         "# renovate: datasource=(?<datasource>[^:]+?) depName=(?<depName>.+?)( versioning=(?<versioning>.+?))?( extractVersion=(?<extractVersion>.+?))?( registryUrl=(?<registryUrl>.+?))?\\s.+?[:=]\\s*[\"']?(?<currentValue>.+?)[\"']?\\s"

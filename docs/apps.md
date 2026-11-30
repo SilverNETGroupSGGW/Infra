@@ -19,6 +19,8 @@ bingownia: # Bingownia
   app_store:
     bundle: com.silver.bingownia
     apple_id: 6838833785
+  firebase:
+    project: bingownia-web
 ```
 
 - The key names the app: lower-case letters, digits and `_`, starting with a
@@ -32,8 +34,14 @@ bingownia: # Bingownia
 - `app_store.bundle` and `app_store.apple_id` (optional, both or neither):
   the iOS bundle ID and the app's Apple ID in App Store Connect (App
   Information → Apple ID).
+- `firebase.project` (optional, needs `play`): the Firebase project whose
+  default Hosting site gets the web builds when the release runs with
+  `web-hosting: firebase`. The release signs in as the app's account, which
+  Sync apps creates only for `play`. An admin grants it access by hand
+  ([Firebase Hosting](#firebase-hosting)).
 
-No two entries share a repository, ID, package, bundle or Apple ID.
+No two entries share a repository, ID, package, bundle, Apple ID or Firebase
+project.
 `mise run lint:apps` checks the file, and CI runs it on every pull request.
 
 ## Adding an app
@@ -86,7 +94,8 @@ For every app, it looks at the secret names of the repository and of its
   `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`, `ANDROID_STORE_PASSWORD` and,
   last, `ANDROID_KEYSTORE_BASE64` in the repository.
 
-It never overwrites, deletes or prints a secret.
+It never overwrites, deletes or prints a secret. It does not touch Firebase
+projects.
 
 Then it removes what belongs to apps no longer in the file: each Play user and
 service account named `app-<digits>@silvernet-infra.iam.gserviceaccount.com`
@@ -108,8 +117,11 @@ under any other name gets a second, new upload key.
 
 ## Removing an app
 
-Delete its entry, or only its `play` section, and merge. The sync removes the
-Play user and deletes the service account. The `ANDROID_*` secrets stay on
+Delete its entry, or only its `play` section, and merge. To delete only
+`play` from an entry with `firebase`, delete the `firebase` section first
+(`firebase` needs `play`) and have an admin remove its grants
+([Firebase Hosting](#firebase-hosting)). The sync removes the Play user and
+deletes the service account. The `ANDROID_*` secrets stay on
 purpose: an upload key cannot be recovered without a Play upload-key reset.
 Delete them by hand with `gh secret delete` if they are no longer wanted.
 
@@ -118,6 +130,38 @@ app at once, since it reads the file on `main`. Releases of an app that pins
 an older Infra commit still build the iOS archive, and their "App Store
 (Infra)" job fails after 45 minutes. Nothing changes in App Store Connect:
 remove the app from sale there if wanted.
+
+## Firebase Hosting
+
+Before the first release with `web-hosting: firebase`, an admin with IAM
+rights on the app's Firebase project grants the app's account Hosting there:
+
+```sh
+A=app-<repository_id>@silvernet-infra.iam.gserviceaccount.com; F=<firebase project>
+gcloud projects add-iam-policy-binding $F --member serviceAccount:$A --role roles/firebasehosting.admin --condition None
+gcloud projects add-iam-policy-binding $F --member serviceAccount:$A --role roles/serviceusage.apiKeysViewer --condition None
+```
+
+- The account exists once Sync apps has run for the entry's `play`.
+- The project needs a default Hosting site; create it in the Firebase console
+  if it is missing.
+- Set the release storage ([Releases](releases.md#firebase-hosting)).
+
+To stop Firebase deploys, delete the `firebase` section and run the same
+commands with `remove-iam-policy-binding`. Deleting the whole entry deletes the
+account, but its bindings stay on the project as a deleted principal until
+removed.
+
+Once per Infra, before the first Firebase app, the admin lets the provider
+accept tokens from `flutter-web-hosting.yml` and enables the Firebase APIs in
+`silvernet-infra` (harmless when they are already on):
+
+```sh
+gcloud iam workload-identity-pools providers update-oidc flutter-release --project silvernet-infra --location global \
+  --workload-identity-pool releases \
+  --attribute-condition "assertion.repository_owner_id == '11016071' && assertion.ref.startsWith('refs/tags/') && (assertion.job_workflow_ref.startsWith('SilverNETGroupSGGW/Infra/.github/workflows/flutter-release.yml@') || assertion.job_workflow_ref.startsWith('SilverNETGroupSGGW/Infra/.github/workflows/flutter-web-hosting.yml@'))"
+gcloud services enable firebasehosting.googleapis.com firebase.googleapis.com --project silvernet-infra
+```
 
 ## Troubleshooting
 
@@ -154,7 +198,7 @@ gcloud iam workload-identity-pools create releases --project $P --location globa
 gcloud iam workload-identity-pools providers create-oidc flutter-release --project $P --location global \
   --workload-identity-pool releases --issuer-uri https://token.actions.githubusercontent.com \
   --attribute-mapping google.subject=assertion.sub,attribute.repository_id=assertion.repository_id \
-  --attribute-condition "assertion.repository_owner_id == '11016071' && assertion.ref.startsWith('refs/tags/') && assertion.job_workflow_ref.startsWith('SilverNETGroupSGGW/Infra/.github/workflows/flutter-release.yml@')"
+  --attribute-condition "assertion.repository_owner_id == '11016071' && assertion.ref.startsWith('refs/tags/') && (assertion.job_workflow_ref.startsWith('SilverNETGroupSGGW/Infra/.github/workflows/flutter-release.yml@') || assertion.job_workflow_ref.startsWith('SilverNETGroupSGGW/Infra/.github/workflows/flutter-web-hosting.yml@'))"
 gcloud iam workload-identity-pools providers create-oidc infra-sync-apps --project $P --location global \
   --workload-identity-pool github --issuer-uri https://token.actions.githubusercontent.com \
   --attribute-mapping google.subject=assertion.sub \
