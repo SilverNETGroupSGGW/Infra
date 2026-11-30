@@ -63,16 +63,17 @@ update.
 ```sh
 mise install
 mise run lint  # actionlint, zizmor, taplo, rumdl, apps.yaml, gitleaks
-mise run test  # the store scripts against local mocks of the store APIs
+mise run test  # the scripts; the store clients run against local API mocks
 ```
 
-- `scripts/` holds the store clients (Python standard library only). The
+- `scripts/` holds the store clients and `build_env.py`, which hands the
+  `BUILD_ENV` secret to the release builds (Python standard library only). The
   release workflow checks them out at the commit the caller pinned
   (`job.workflow_sha`); `app-store.yml` and `sync-apps.yml` run them from
-  `main`. `tests/` runs them against local mocks: the App Store Connect mock
-  checks every request against a trimmed copy of Apple's OpenAPI description,
-  the Google Play mock checks track updates against Google's `Track` schema
-  and the other requests with explicit assertions.
+  `main`. `tests/` runs the store clients against local mocks: the App Store
+  Connect mock checks every request against a trimmed copy of Apple's OpenAPI
+  description, the Google Play mock checks track updates against Google's
+  `Track` schema and the other requests with explicit assertions.
 - actionlint 1.7.12 does not know some newer workflow syntax yet;
   [.github/actionlint.yaml](.github/actionlint.yaml) lists the ignored
   messages.

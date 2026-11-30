@@ -62,10 +62,19 @@ jobs:
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
       ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
       ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+      # Optional: variables of the build tasks, e.g. for --dart-define
+      BUILD_ENV: |
+        API_URL=${{ secrets.API_URL }}
 ```
 
 Pass the secrets one by one rather than with `secrets: inherit`, so the
 workflow only gets what it uses.
+
+| Secret | |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | The upload keystore, `base64 -w0 key.jks` |
+| `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`, `ANDROID_STORE_PASSWORD` | The upload key's alias and passwords; the Android build reads them as `KEY_ALIAS`, `KEY_PASSWORD`, `STORE_PASSWORD` |
+| `BUILD_ENV` | Optional variables of the build tasks ([below](#build-secrets)) |
 
 | Input | Default | |
 | --- | --- | --- |
@@ -161,12 +170,43 @@ secrets check them.
 Don't enable immutable releases in the app repositories: the builds are
 attached after the release is published.
 
+## Build secrets
+
+`BUILD_ENV` holds `NAME=value` lines that the caller composes from its own
+secrets, as in the example above. The release workflow sets them as
+environment variables of `build:apk`, `build:appbundle` and `build:web`, and
+of nothing else.
+
+- **Format:** one variable per line; the value is everything after the first
+  `=`, quotes included. Blank lines are skipped. Names are letters, digits and
+  `_`, not starting with a digit, and a value must fit on one line. A value
+  that spans lines can split silently into two variables when a later line
+  looks like `NAME=value`; encode such a value, e.g. with base64.
+- **Refused names:** the ones the workflow or the runner sets: `PATH`, `HOME`,
+  `KEY_ALIAS`, `KEY_PASSWORD`, `STORE_PASSWORD`, `CHANNEL`, `BUILD_ENV` and
+  anything starting with `GITHUB_`, `RUNNER_`, `ACTIONS_` or `MISE_`. A
+  malformed line fails the build, and the error names only its line number.
+- **Masking:** each non-empty value is masked in the log, so a short or common
+  value blanks out matching text everywhere in it. Use the secret for secrets.
+- **Where it comes from:** compose `BUILD_ENV` from repository or
+  organization secrets. An environment secret named `BUILD_ENV` would replace
+  it in the Android job only, since the web job runs without the environment.
+- **Not passed:** CI (`flutter-ci.yml`) and the iOS archive, which runs
+  `flutter build ios --config-only` itself rather than a mise task, get none
+  of these variables. A release run of an app with an iOS build warns about
+  it when `BUILD_ENV` is set.
+- **Public values:** values passed to `--dart-define` end up in the builds
+  attached to the release and in the web app, so anyone with a build can read
+  them.
+
 ## Security
 
 - `cache-mode: none`: nothing from the Actions cache, which other workflows
   can write, reaches a signed build.
 - Only the `publish` and `rename` jobs can write to the repository, and they
   run no build code. The upload key is only in the Android job.
+- [Build secrets](#build-secrets) reach only the build commands of the
+  Android and web jobs, not their other steps.
 - The App Store Connect key never reaches an app repository: only Infra's
   `app-store` environment holds it. Infra takes the bundle and Apple ID from
   `apps.yaml` on its `main` branch, never from the request, and checks that

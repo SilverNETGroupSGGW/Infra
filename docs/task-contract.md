@@ -29,6 +29,11 @@ Also:
   `android-keystore-path` and sets `KEY_ALIAS`, `KEY_PASSWORD` and
   `STORE_PASSWORD`. The app's Gradle release signing reads them; without them
   (CI, local builds) it should fall back to the debug key.
+- **Build secrets:** the release workflow runs `build:apk`, `build:appbundle`
+  and `build:web` with the variables of the caller's `BUILD_ENV` secret
+  ([releases](releases.md#build-secrets)). CI, local builds and the iOS
+  archive do not get them, so the tasks must also build without them, e.g.
+  `--dart-define=API_URL="${API_URL:-}"`.
 - **iOS:** an Xcode project with the `Runner` scheme, workspace and app, as
   `flutter create` makes it. The release archive is signed ad hoc with
   `APPLE_TEAM_ID` and exported with Apple's cloud signing. If

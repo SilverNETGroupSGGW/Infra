@@ -64,6 +64,9 @@ on:
         required: false
       ANDROID_STORE_PASSWORD:
         required: false
+      BUILD_ENV:
+        description: "Extra environment variables of the Android and web build tasks: `NAME=value` lines, one per value. Masked in the log."
+        required: false
 
 permissions: {}
 
@@ -257,9 +260,14 @@ jobs:
             && secrets.ANDROID_STORE_PASSWORD != '' }}
           MACOS_RUNNER: ${{ inputs.macos-runner }}
           XCODE_VERSION: ${{ inputs.xcode-version }}
+          BUILD_ENV_SET: ${{ secrets.BUILD_ENV != '' }}
+          BUNDLE_ID: ${{ steps.app.outputs.bundle-id }}
         run: |
           status=0
           fail() { echo "::error::$1"; status=1; }
+          if [ "$BUILD" = true ] && [ "$BUILD_ENV_SET" = true ] && [ -n "$BUNDLE_ID" ]; then
+            echo "::warning::The iOS archive does not get BUILD_ENV; its build has none of those variables."
+          fi
           if [ "$BUILD" = true ] && [ "$ANDROID_SIGNING" != true ]; then
             fail "Pass the ANDROID_KEYSTORE_BASE64, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD and ANDROID_STORE_PASSWORD secrets to sign the Android builds."
           fi
@@ -287,6 +295,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # build_env.py, at the workflow version the caller pinned.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .infra
+          persist-credentials: false
+          sparse-checkout: scripts/build_env.py
+          sparse-checkout-cone-mode: false
       - uses: jdx/mise-action@7a4e45a543138629540c9a1616d08632b893e492 # v5.0.1
         with:
           version: ${{ inputs.mise-version }}
@@ -313,13 +330,14 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          BUILD_ENV: ${{ secrets.BUILD_ENV }}
         run: |
           # Without them the app's build would fall back to the debug key.
           : "${KEY_ALIAS:?Pass the ANDROID_KEY_ALIAS secret}"
           : "${KEY_PASSWORD:?Pass the ANDROID_KEY_PASSWORD secret}"
           : "${STORE_PASSWORD:?Pass the ANDROID_STORE_PASSWORD secret}"
-          mise run build:apk
-          mise run build:appbundle
+          python3 .infra/scripts/build_env.py mise run build:apk
+          python3 .infra/scripts/build_env.py mise run build:appbundle
       - name: Name the builds
         env:
           APP_DIR: ${{ inputs.app-dir }}
@@ -354,6 +372,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # build_env.py, at the workflow version the caller pinned.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .infra
+          persist-credentials: false
+          sparse-checkout: scripts/build_env.py
+          sparse-checkout-cone-mode: false
       - uses: jdx/mise-action@7a4e45a543138629540c9a1616d08632b893e492 # v5.0.1
         with:
           version: ${{ inputs.mise-version }}
@@ -368,7 +395,8 @@ jobs:
       - name: Build
         env:
           CHANNEL: ${{ needs.plan.outputs.channel }}
-        run: mise run build:web --channel "$CHANNEL"
+          BUILD_ENV: ${{ secrets.BUILD_ENV }}
+        run: python3 .infra/scripts/build_env.py mise run build:web --channel "$CHANNEL"
       - name: Zip the build
         env:
           APP_DIR: ${{ inputs.app-dir }}
