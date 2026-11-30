@@ -17,7 +17,10 @@ REPO = re.compile(r"[A-Za-z0-9_.-]{1,100}")
 PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+")
 BUNDLE = re.compile(r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+")
 APPLE_ID = re.compile(r"[1-9][0-9]*")
-FIELDS = {"repo", "repository_id", "play", "app_store"}
+# Google project IDs: 6-30 lowercase letters, digits and hyphens, starting with a letter
+# and not ending with a hyphen.
+FIREBASE_PROJECT = re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]")
+FIELDS = {"repo", "repository_id", "play", "app_store", "firebase"}
 
 
 def positive_int(value):
@@ -75,6 +78,18 @@ def parse(data):
             if not (isinstance(apple_id, str) and APPLE_ID.fullmatch(apple_id)):
                 problems.append(f"{key}.app_store: apple_id must be the app's numeric Apple ID")
                 apple_id = None
+        firebase_project = None
+        if "firebase" in entry:
+            firebase_project = section(f"{key}.firebase", entry["firebase"], {"project"},
+                                       problems).get("project")
+            if not (isinstance(firebase_project, str)
+                    and FIREBASE_PROJECT.fullmatch(firebase_project)):
+                problems.append(f"{key}.firebase: project must be a Firebase project ID")
+                firebase_project = None
+            if "play" not in entry:
+                # The release signs in to Firebase as the account Sync apps creates for play.
+                problems.append(
+                    f"{key}.firebase: needs play, whose Google account deploys to Firebase")
         result[key] = {
             "key": key,
             "repo": repo,
@@ -82,8 +97,10 @@ def parse(data):
             "package": package,
             "bundle": bundle,
             "apple_id": apple_id,
+            "firebase_project": firebase_project,
         }
-    for field in ("repo", "repository_id", "package", "bundle", "apple_id"):
+    for field in ("repo", "repository_id", "package", "bundle", "apple_id",
+                  "firebase_project"):
         seen = {}
         for key, app in result.items():
             value = app[field]
@@ -143,7 +160,7 @@ def main(argv):
         print(f"found={'true' if app else 'false'}")
         for name, field in (("key", "key"), ("repo", "repo"), ("repository-id", "repository_id"),
                             ("android-package", "package"), ("bundle-id", "bundle"),
-                            ("apple-app-id", "apple_id")):
+                            ("apple-app-id", "apple_id"), ("firebase-project", "firebase_project")):
             value = app.get(field)
             print(f"{name}={'' if value is None else value}")
     return 0

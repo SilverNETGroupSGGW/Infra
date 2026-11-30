@@ -1,15 +1,22 @@
-name: Flutter web on GitHub Pages
+name: Flutter web hosting
 
-# Reusable: serves the newest release at the site root, the newest build of
-# any kind under /beta/. Release runs deploy from their tag: allow the tag rule "*".
+# Reusable: serves the newest release's web build at the site root and the
+# newest build of any kind under /beta/, on GitHub Pages or Firebase Hosting.
+# Release runs deploy from their tag: for Pages allow the tag rule "*"; Google
+# accepts Firebase deploys only from a tag.
 
 on:
   workflow_call:
+    inputs:
+      hosting:
+        description: "`pages` (GitHub Pages) or `firebase` (Firebase Hosting, the project in the app's apps.yaml entry)."
+        type: string
+        required: true
 
 permissions: {}
 
 concurrency:
-  group: pages
+  group: web-hosting
   cancel-in-progress: false
 
 jobs:
@@ -18,10 +25,54 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      contents: read # read the releases and their web builds
+      contents: read # read the releases, their web builds and Infra's apps.yaml
       pages: read # configure-pages reads the site's base path
+    outputs:
+      firebase-project: ${{ steps.app.outputs.firebase-project }}
     steps:
+      - name: Check the hosting
+        env:
+          HOSTING: ${{ inputs.hosting }}
+        run: |
+          case "$HOSTING" in
+            pages) ;;
+            firebase)
+              if [[ $GITHUB_REF != refs/tags/* ]]; then
+                echo "::error::Google accepts Firebase deploys only from a tag: run the workflow from a release's tag (\"Use workflow from\" or --ref)."
+                exit 1
+              fi
+              ;;
+            *)
+              echo "::error::hosting is pages or firebase, not '$HOSTING'."
+              exit 1
+              ;;
+          esac
+      # The Firebase project comes from apps.yaml at the Infra commit the caller pinned.
+      - if: ${{ inputs.hosting == 'firebase' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .infra
+          persist-credentials: false
+          sparse-checkout: |
+            apps.yaml
+            scripts
+      - id: app
+        if: ${{ inputs.hosting == 'firebase' }}
+        name: Look up the Firebase project
+        env:
+          SHA: ${{ job.workflow_sha }}
+        run: |
+          yq -o=json .infra/apps.yaml > "$RUNNER_TEMP/apps.json"
+          python3 .infra/scripts/apps.py lookup "$RUNNER_TEMP/apps.json" --repository-id "$GITHUB_REPOSITORY_ID" > "$RUNNER_TEMP/app.txt"
+          if grep -qx firebase-project= "$RUNNER_TEMP/app.txt"; then
+            echo "::error::$GITHUB_REPOSITORY ($GITHUB_REPOSITORY_ID) has no firebase section in apps.yaml at $SHA. Add it in Infra and pin a newer commit."
+            exit 1
+          fi
+          grep '^firebase-project=' "$RUNNER_TEMP/app.txt" >> "$GITHUB_OUTPUT"
       - id: pages
+        if: ${{ inputs.hosting == 'pages' }}
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - name: Download the web builds
         env:
@@ -54,18 +105,21 @@ jobs:
             sed -i '/<!-- beta-badge/,/<!-- \/beta-badge -->/d' _site/index.html
           else
             mkdir _site
-            echo '<!DOCTYPE html><meta http-equiv="refresh" content="0; url=beta/">' \
-              > _site/index.html
+            # Absolute: Firebase serves this page for every unknown path.
+            printf '<!DOCTYPE html><meta http-equiv="refresh" content="0; url=%s/beta/">\n' \
+              "$BASE_PATH" > _site/index.html
           fi
           unpack "$beta" _site/beta "${BASE_PATH}/beta/"
           echo "Production: ${prod:-none}, beta: $beta" >> "$GITHUB_STEP_SUMMARY"
+      # Also the Firebase job's input: a tar of _site.
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: _site
 
   deploy:
-    name: Deploy
+    name: Deploy to GitHub Pages
     needs: build
+    if: ${{ inputs.hosting == 'pages' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -77,3 +131,48 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  firebase:
+    name: Deploy to Firebase Hosting
+    needs: build
+    if: ${{ inputs.hosting == 'firebase' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write # sign in to Google Cloud (Workload Identity Federation)
+    env:
+      # renovate: datasource=npm depName=firebase-tools
+      FIREBASE_TOOLS_VERSION: 15.37.0
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: github-pages
+      - name: Unpack the site
+        run: |
+          mkdir site
+          tar -xf artifact.tar -C site
+          rm artifact.tar
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: projects/389882651708/locations/global/workloadIdentityPools/releases/providers/flutter-release
+          # The calling repository's own account; an admin grants it Hosting on
+          # the app's Firebase project (docs/apps.md).
+          service_account: app-${{ github.repository_id }}@silvernet-infra.iam.gserviceaccount.com
+      - name: Deploy
+        env:
+          PROJECT: ${{ needs.build.outputs.firebase-project }}
+        run: |
+          # Only site/ is deployed: the credentials file sits next to it.
+          cat > firebase.json <<'EOF'
+          {
+            "hosting": {
+              "public": "site",
+              "rewrites": [
+                { "source": "/beta/**", "destination": "/beta/index.html" },
+                { "source": "**", "destination": "/index.html" }
+              ]
+            }
+          }
+          EOF
+          npx --yes "firebase-tools@$FIREBASE_TOOLS_VERSION" deploy --only hosting --project "$PROJECT" --non-interactive
+          echo "Deployed to https://$PROJECT.web.app" >> "$GITHUB_STEP_SUMMARY"

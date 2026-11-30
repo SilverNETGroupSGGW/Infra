@@ -1,7 +1,8 @@
 name: Flutter release
 
 # Reusable: builds a release of a Flutter app and publishes it to the stores
-# and Pages; a pre-release goes to open testing, a release to production.
+# and its web hosting (GitHub Pages or Firebase Hosting); a pre-release goes to
+# open testing, a release to production.
 # Infra's app-store.yml signs, uploads and submits the iOS build.
 
 on:
@@ -33,9 +34,9 @@ on:
         description: Language of the Google Play release notes; one of the store listing's languages.
         type: string
         default: en-US
-      pages:
-        description: Deploy the web builds to GitHub Pages once Pages is enabled for the repository.
-        type: boolean
+      web-hosting:
+        description: "Where the web builds go: `pages` (GitHub Pages; free plan: public repositories only) or `firebase` (Firebase Hosting, the project in apps.yaml; works for private repositories); empty (the default) for none."
+        type: string
       environment:
         description: Environment of the jobs that use signing or store credentials; empty for none.
         type: string
@@ -251,7 +252,7 @@ jobs:
       # Fail before any build when the signing is half set up. Secrets kept in
       # an environment only reach the jobs that name it; those jobs check them.
       - if: ${{ steps.version.outputs.mode != 'skip' }}
-        name: Check the signing settings and the iOS runner
+        name: Check the settings
         env:
           BUILD: ${{ steps.version.outputs.mode == 'build' }}
           ANDROID_SIGNING: >-
@@ -262,6 +263,9 @@ jobs:
           XCODE_VERSION: ${{ inputs.xcode-version }}
           BUILD_ENV_SET: ${{ secrets.BUILD_ENV != '' }}
           BUNDLE_ID: ${{ steps.app.outputs.bundle-id }}
+          WEB_HOSTING: ${{ inputs.web-hosting }}
+          HAS_PAGES: ${{ github.event.repository.has_pages }}
+          FIREBASE_PROJECT: ${{ steps.app.outputs.firebase-project }}
         run: |
           status=0
           fail() { echo "::error::$1"; status=1; }
@@ -278,6 +282,20 @@ jobs:
           if [[ ! $XCODE_VERSION =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
             fail "xcode-version is a version such as 26.6, not '$XCODE_VERSION'."
           fi
+          case "$WEB_HOSTING" in
+            "") ;;
+            pages)
+              if [ "$HAS_PAGES" != true ]; then
+                echo "::warning::web-hosting is pages, but Pages is not enabled for $GITHUB_REPOSITORY: the web builds are not deployed."
+              fi
+              ;;
+            firebase)
+              if [ -z "$FIREBASE_PROJECT" ]; then
+                fail "web-hosting is firebase, but the app's apps.yaml entry has no firebase section at the Infra commit this run pins."
+              fi
+              ;;
+            *) fail "web-hosting is pages, firebase or empty, not '$WEB_HOSTING'." ;;
+          esac
           exit "$status"
 
   android:
@@ -769,15 +787,17 @@ jobs:
             sleep 60
           done
 
-  pages:
-    name: GitHub Pages
+  web-hosting:
+    name: Web hosting
     needs: [plan, publish, promote, rename]
     if: >-
-      ${{ !cancelled() && inputs.pages && github.event.repository.has_pages
-      && needs.plan.outputs.manual != 'true'
+      ${{ !cancelled() && needs.plan.outputs.manual != 'true'
+      && (inputs.web-hosting == 'firebase' || (inputs.web-hosting == 'pages' && github.event.repository.has_pages))
       && (needs.publish.result == 'success' || needs.promote.result == 'success') }}
     permissions:
-      contents: read # read the releases and their web builds
+      contents: read # read the releases, their web builds and apps.yaml
       pages: write # publish the site
-      id-token: write # authenticate the Pages deployment (OIDC)
-    uses: $/.github/workflows/flutter-pages.yml
+      id-token: write # the Pages deployment and the Firebase sign-in (OIDC)
+    uses: $/.github/workflows/flutter-web-hosting.yml
+    with:
+      hosting: ${{ inputs.web-hosting }}

@@ -21,7 +21,8 @@ Also:
   install only it). The builds use Flutter's default output paths
   (`build/app/outputs/flutter-apk/app-<abi>-release.apk`,
   `build/app/outputs/bundle/release/app-release.aab`, `build/web`), and the
-  web build keeps `<base href="/">`, which Pages points at the site's paths.
+  web build keeps `<base href="/">`, which the web hosting points at the
+  site's paths.
   The release workflow's Android and web jobs install only the `build-tools`
   mise tools (default `flutter,java`; CI installs all of them), so
   `build:apk`, `build:appbundle` and `build:web` must work with only those.
@@ -47,4 +48,4 @@ Also:
   <!-- /beta-badge -->
   ```
 
-  so `build:web --channel prod` and the Pages site root can remove it.
+  so `build:web --channel prod` and the web hosting's site root can remove it.

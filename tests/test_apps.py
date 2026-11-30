@@ -22,6 +22,7 @@ VALID = {
         "repository_id": 1132232110,
         "play": {"package": "com.silvernet.sggw_days"},
         "app_store": {"bundle": "com.silver.sggw-days", "apple_id": 6767240418},
+        "firebase": {"project": "sggw-days"},
     },
     "web_only": {"repo": "Bolero", "repository_id": 42},
     "ios_only": {
@@ -62,8 +63,11 @@ class ParseTest(unittest.TestCase):
             "package": "com.silvernet.sggw_days",
             "bundle": "com.silver.sggw-days",
             "apple_id": "6767240418",
+            "firebase_project": "sggw-days",
         })
         self.assertEqual(result["web_only"]["package"], None)
+        self.assertEqual(result["web_only"]["firebase_project"], None)
+        self.assertEqual(result["ios_only"]["firebase_project"], None)
         self.assertEqual(result["web_only"]["bundle"], None)
         self.assertEqual(result["ios_only"]["apple_id"], "123")
         self.assertEqual(list(result), ["dni_sggw", "web_only", "ios_only"])
@@ -149,6 +153,25 @@ class ParseTest(unittest.TestCase):
             with self.subTest(message=message):
                 self.assertProblem(self.changed(change), message)
 
+    def test_firebase(self):
+        for firebase in ({"project": "Sggw"}, {"project": "abc"}, {"project": "a" * 31},
+                         {"project": "sggw_days"}, {"project": "-sggw-days"},
+                         {"project": "sggw-days-"}, {"project": 123}, {}, None):
+            with self.subTest(firebase=firebase):
+                self.assertProblem(
+                    self.changed(lambda d: d["dni_sggw"].update(firebase=firebase)),
+                    "dni_sggw.firebase: project must be a Firebase project ID")
+        self.assertProblem(
+            self.changed(lambda d: d["dni_sggw"]["firebase"].update(site="x")),
+            "dni_sggw.firebase: unknown field site")
+        self.assertProblem(
+            self.changed(lambda d: d["dni_sggw"].pop("play")),
+            "dni_sggw.firebase: needs play")
+        self.assertProblem(
+            self.changed(lambda d: d["ios_only"].update(
+                play={"package": "com.example.other"}, firebase={"project": "sggw-days"})),
+            "ios_only: firebase_project sggw-days is also used by dni_sggw")
+
     def test_lists_every_problem(self):
         data = self.changed(lambda d: (d["web_only"].pop("repo"),
                                        d["ios_only"].update(repository_id=0)))
@@ -193,6 +216,7 @@ class CliTest(unittest.TestCase):
             "android-package": "com.silvernet.sggw_days",
             "bundle-id": "com.silver.sggw-days",
             "apple-app-id": "6767240418",
+            "firebase-project": "sggw-days",
         })
 
     def test_lookup_by_name(self):
@@ -206,6 +230,7 @@ class CliTest(unittest.TestCase):
             "android-package": "",
             "bundle-id": "",
             "apple-app-id": "",
+            "firebase-project": "",
         })
 
     def test_lookup_not_found(self):
@@ -216,6 +241,7 @@ class CliTest(unittest.TestCase):
                 self.assertEqual(outputs(result.stdout), {
                     "found": "false", "key": "", "repo": "", "repository-id": "",
                     "android-package": "", "bundle-id": "", "apple-app-id": "",
+                    "firebase-project": "",
                 })
 
     def test_check_repeated_key(self):
