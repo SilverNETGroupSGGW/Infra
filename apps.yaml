@@ -24,7 +24,7 @@ bingownia: # Bingownia
   play:
     package: com.silver.bingownia
 studentou: # Studentou
-  repo: pou_student
+  repo: Studenciak
   repository_id: 1327710726
   play:
     package: com.silver.studentou
