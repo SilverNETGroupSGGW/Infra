@@ -21,17 +21,21 @@ BETA_TRACK = {
         "releaseNotes": [{"language": "pl-PL", "text": "Beta notes"}],
     }],
 }
+DRAFT_APP = "Only releases with status draft may be created on draft app."
+DRAFT_ERROR = {"error": {"code": 400, "message": DRAFT_APP, "status": "INVALID_ARGUMENT"}}
 
 
 class PlayMock:
     """Answers like the Play Developer API for a given state of the app."""
 
     def __init__(self, bundles=None, tracks=None, used=False, manual_review=False,
-                 errors=()):
+                 errors=(), draft_app=None):
         self.bundles = bundles or {}  # version code -> sha256
         self.tracks = tracks or {}
         self.used = used
         self.manual_review = manual_review
+        # "put" or "commit": where Play refuses a release that is not a draft.
+        self.draft_app = draft_app
         self.spec = PlaySpec()
         self.puts = []
         # The first answers: 200 answers normally, None drops the connection
@@ -70,11 +74,18 @@ class PlayMock:
                 assert request.headers["Content-Type"] == "application/json"
                 self.spec.validate(body, "Track")
                 assert body["track"] == track
+                if self.draft_app == "put" and any(
+                    release.get("status") != "draft" for release in body["releases"]
+                ):
+                    return 400, DRAFT_ERROR
                 self.puts.append(body)
                 return 200, body
         if request.method == "POST" and path == f"{EDITS}/e1:commit":
             assert "changesInReviewBehavior" not in query
             assert request.raw == b""
+            if (self.draft_app == "commit" and self.puts
+                    and self.puts[-1]["releases"][0]["status"] != "draft"):
+                return 400, DRAFT_ERROR
             if self.manual_review and "changesNotSentForReview" not in query:
                 return 400, {"error": {"code": 400, "message":
                     "Changes cannot be sent for review automatically. Please set "
@@ -106,6 +117,8 @@ class GooglePlayTest(unittest.TestCase):
             "GITHUB_REPOSITORY": "owner/repo",
             "FAKE_NOTES": "",
             "PATH": f"{self.dir}{os.pathsep}{os.environ['PATH']}",
+            # Keeps a CI run of these tests out of the real job summary.
+            "GITHUB_STEP_SUMMARY": str(self.dir / "summary.md"),
         }
         values.update(env)
         result = run_script("google_play.py", dict(os.environ, **values), skip_sleep=True)
@@ -126,6 +139,7 @@ class GooglePlayTest(unittest.TestCase):
             "releaseNotes": [{"language": "pl-PL", "text": "Nowości"}],
         }]}])
         self.assertEqual(api.calls()[-1], f"POST {EDITS}/e1:commit")
+        self.assertFalse((self.dir / "summary.md").exists())
 
     def test_beta_track_with_another_name(self):
         mock = PlayMock()
@@ -297,6 +311,67 @@ class GooglePlayTest(unittest.TestCase):
             api.requests[-1].query.get("changesNotSentForReview"), "true"
         )
         self.assertIn("Send the changes for review in Play Console", result.stdout)
+
+    def test_draft_app_gets_a_draft_release(self):
+        mock = PlayMock(draft_app="put")
+        result, api = self.run_play(
+            mock, MODE="build", TRACK="alpha", BETA_TRACK="alpha", TAG="1.0.1-beta.2",
+            FAKE_NOTES="Nowości",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(mock.puts, [{"track": "alpha", "releases": [{
+            "name": "1.0.1-beta.2",
+            "versionCodes": ["4030001"],
+            "status": "draft",
+            "releaseNotes": [{"language": "pl-PL", "text": "Nowości"}],
+        }]}])
+        self.assertEqual(api.calls().count(f"PUT {EDITS}/e1/tracks/alpha"), 2)
+        self.assertEqual(api.calls().count(f"POST {EDITS}/e1:commit"), 1)
+        self.assertEqual(api.calls()[-1], f"POST {EDITS}/e1:commit")
+        self.assertIn(f"::warning::{PACKAGE} is still a draft app", result.stdout)
+        self.assertIn("saved as a draft on the alpha track", result.stdout)
+        self.assertIn(
+            "is a draft release on the alpha track", (self.dir / "summary.md").read_text()
+        )
+
+    def test_draft_app_refusal_at_commit_is_saved_as_a_draft(self):
+        mock = PlayMock(draft_app="commit")
+        result, api = self.run_play(mock, MODE="build", TRACK="beta", TAG="v4.3.0-beta.1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            [put["releases"][0]["status"] for put in mock.puts], ["completed", "draft"]
+        )
+        self.assertEqual(api.calls().count(f"POST {EDITS}/e1:commit"), 2)
+        self.assertIn(f"::warning::{PACKAGE} is still a draft app", result.stdout)
+
+    def test_promote_on_a_draft_app_saves_a_draft(self):
+        beta = dict(BETA_TRACK, releases=[dict(BETA_TRACK["releases"][0], status="draft")])
+        mock = PlayMock(draft_app="put", tracks={"beta": beta})
+        result, api = self.run_play(mock, MODE="promote", TRACK="production", TAG="v4.3.0-beta.1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(f"POST {UPLOADS}/e1/bundles", api.calls())
+        release = mock.puts[0]["releases"][0]
+        self.assertEqual(release["name"], "v4.3.0")
+        self.assertEqual(release["status"], "draft")
+        self.assertEqual(release["releaseNotes"], [{"language": "pl-PL", "text": "Beta notes"}])
+        self.assertIn("draft release on the production track", result.stdout)
+
+    def test_draft_app_with_manual_review(self):
+        mock = PlayMock(draft_app="put", manual_review=True)
+        result, api = self.run_play(mock, MODE="build", TRACK="beta", TAG="v4.3.0-beta.1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(api.requests[-1].query.get("changesNotSentForReview"), "true")
+        self.assertIn("Send the changes for review in Play Console", result.stdout)
+        self.assertIn(f"::warning::{PACKAGE} is still a draft app", result.stdout)
+
+    def test_another_400_on_the_track_is_not_retried(self):
+        # The fifth request is the track PUT.
+        mock = PlayMock(errors=[200, 200, 200, 200, 400])
+        result, api = self.run_play(mock, MODE="build", TRACK="beta", TAG="v4.3.0-beta.1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(api.calls().count(f"PUT {EDITS}/e1/tracks/beta"), 1)
+        self.assertNotIn(f"POST {EDITS}/e1:commit", api.calls())
+        self.assertNotIn("draft", result.stdout)
 
     def test_promote_names_the_release_after_the_version(self):
         mock = PlayMock(tracks={"beta": BETA_TRACK})

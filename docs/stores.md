@@ -22,6 +22,15 @@ in Play Console stops the job until it is finished or halted. With managed
 publishing on, approved changes still wait for "Publish changes" in Play
 Console.
 
+Until someone publishes the app's first release in Play Console, Play treats
+the app as a draft and takes only draft releases. The Google Play job then
+saves each release (beta, production, promotion, publishing again) as a draft
+on its track and ends green with a warning that the app "is still a draft
+app". Publish that draft in Play Console (Test and release, the track, then
+the release); Play publishes the first release only once the app's setup tasks
+are finished, and the Dashboard lists them. Later releases go out on their
+own. The App Store, the GitHub release and the web hosting are not affected.
+
 ## App Store Connect
 
 The app's release run archives the app on a GitHub macOS runner, signed ad
