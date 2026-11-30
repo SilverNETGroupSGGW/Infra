@@ -18,6 +18,8 @@ API = f"{ROOT}/androidpublisher/v3/applications/{PACKAGE}"
 UPLOAD_API = f"{ROOT}/upload/androidpublisher/v3/applications/{PACKAGE}"
 # Play shows at most 500 characters of release notes per language.
 NOTES_LIMIT = 500
+# Play's refusal for an app never published in Play Console; it then takes only drafts.
+DRAFT_APP = "Only releases with status draft may be created on draft app"
 TRACK = os.environ["TRACK"]
 BETA_TRACK = os.environ["BETA_TRACK"]
 
@@ -105,6 +107,27 @@ def commit(edit):
         print("::notice::Send the changes for review in Play Console.")
 
 
+def put_track(edit, track, release):
+    call("PUT", f"{API}/edits/{edit}/tracks/{track}",
+         body={"track": track, "releases": [release]})
+    commit(edit)
+
+
+def draft_warning(tag, track):
+    print(
+        f"::warning::{PACKAGE} is still a draft app in Google Play, so {tag} was saved "
+        f"as a draft release on the {track} track. Publish it in Play Console; later "
+        "releases then go out on their own."
+    )
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as file:
+            file.write(
+                f"Google Play: {PACKAGE} is still a draft app; {tag} is a draft release "
+                f"on the {track} track. Publish it in Play Console.\n"
+            )
+
+
 def uploaded_bundles(edit):
     """The app's App Bundles by version code."""
     listed = call("GET", f"{API}/edits/{edit}/bundles").get("bundles", [])
@@ -176,12 +199,16 @@ def main():
             {"language": os.environ["NOTES_LANGUAGE"], "text": notes}
         ]
     check_track(edit, track, version_code)
-    call(
-        "PUT",
-        f"{API}/edits/{edit}/tracks/{track}",
-        body={"track": track, "releases": [release]},
-    )
-    commit(edit)
+    try:
+        put_track(edit, track, release)
+    except ApiError as error:
+        if DRAFT_APP not in error.body:
+            raise
+        release["status"] = "draft"
+        put_track(edit, track, release)
+        draft_warning(tag, track)
+        print(f"{tag}: version code {version_code} saved as a draft on the {track} track.")
+        return
     print(f"{tag}: version code {version_code} released to the {track} track.")
 
 

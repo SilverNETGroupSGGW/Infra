@@ -165,6 +165,13 @@ but no project, fails before anything is built.
   iOS) or the open testing track (the public TestFlight beta) without being
   rebuilt. `platforms` limits it to `android` or `ios`. The web hosting is
   not changed.
+- **Draft Play app:** until the app's first release is published in Play
+  Console, Google Play takes only drafts. The Google Play job saves the beta,
+  the production release, a promotion or a release published again as a draft
+  on its track and warns in the run summary that the app "is still a draft
+  app". Publish it in Play Console ([Store setup](stores.md#google-play));
+  later releases go out on their own. The App Store, the GitHub release and
+  the web hosting are not affected.
 - **Release notes:** the release description becomes the store release notes
   (Google Play: up to 500 characters; App Store: "What's New" in every
   language).

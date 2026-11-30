@@ -65,7 +65,9 @@ A brand-new Play app has no package in the Play API until its first bundle is
 uploaded, so the sync can only warn. Publish a pre-release; its Google Play job
 fails, so download the `.aab` attached to the release and upload it in Play
 Console. Then someone runs Sync apps by hand (Actions → Sync apps → Run
-workflow) to grant access, and re-runs the failed job.
+workflow) to grant access, and re-runs the failed job. While the app is still
+a draft in Play Console, that job saves the release as a draft and warns;
+publish it in Play Console once ([Store setup](stores.md#google-play)).
 
 ## What the sync does
 
@@ -167,6 +169,9 @@ gcloud services enable firebasehosting.googleapis.com firebase.googleapis.com --
 
 - "has no bundle in Play Console yet (draft app)": upload the first bundle by
   hand (see [Adding an app](#adding-an-app)), then run Sync apps again.
+- The Google Play job warns "is still a draft app": the release was saved as a
+  draft. Publish it in Play Console (Test and release, the track, then the
+  release); releases after the first published one go out on their own.
 - "Play refused (403)": check that `sync-apps@` is still an Admin in Play
   Console. Otherwise invite the `app-<id>@` account named in the error by hand
   (Users and permissions, the two release permissions on that app only).
